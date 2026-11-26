@@ -1,96 +1,92 @@
-// LedgerHome entry point: a small hash router. Each route renders one
-// view from views.js into <main id="app">, the nav link for the current
-// page is marked, and one delegated click/submit handler wires up every
-// control the views render (filters, the add-transaction form, bill
-// buttons, goal top-ups and the planner checklist).
+// LedgerHome boot and router. Hash routes keep every page reachable by
+// a link with no server and no network: #/overview, #/budget,
+// #/transactions, #/bills, #/goals, #/planner.
 
-import { state } from "./store.js";
-import { viewBills, viewBudget, viewGoals, viewOverview, viewPlanner, viewTransactions } from "./views.js";
-
-const ROUTES = {
-  "/": { view: viewOverview, nav: "overview" },
-  "/budget": { view: viewBudget, nav: "budget" },
-  "/transactions": { view: viewTransactions, nav: "transactions" },
-  "/bills": { view: viewBills, nav: "bills" },
-  "/goals": { view: viewGoals, nav: "goals" },
-  "/planner": { view: viewPlanner, nav: "planner" },
+const LH_ROUTES = {
+  "/overview": { title: "Overview", view: lhViewOverview },
+  "/budget": { title: "Budget plan", view: lhViewBudget },
+  "/transactions": { title: "Transactions", view: lhViewTransactions },
+  "/bills": { title: "Bills", view: lhViewBills },
+  "/goals": { title: "Goals", view: lhViewGoals },
+  "/planner": { title: "Planner", view: lhViewPlanner }
 };
 
-function currentPath() {
-  const hash = window.location.hash.replace(/^#/, "");
-  return ROUTES[hash] ? hash : "/";
+function lhRoute() {
+  const path = location.hash.replace(/^#/, "") || "/overview";
+  return LH_ROUTES[path] ? path : "/overview";
 }
 
-export function render() {
-  const route = ROUTES[currentPath()];
-  document.getElementById("app").innerHTML = route.view();
-  document.querySelectorAll("[data-nav]").forEach((link) => {
-    link.classList.toggle("active", link.getAttribute("data-nav") === route.nav);
+function lhRender() {
+  const path = lhRoute();
+  document.querySelectorAll(".navlink").forEach(function (a) {
+    a.classList.toggle("active", a.getAttribute("href") === "#" + path);
   });
-  window.scrollTo(0, 0);
+  const main = document.getElementById("page");
+  main.innerHTML = LH_ROUTES[path].view();
+  document.title = "LedgerHome — " + LH_ROUTES[path].title;
+  lhBind(path);
 }
 
-function onSubmit(event) {
-  if (event.target.id === "add-form") {
-    event.preventDefault();
-    const amount = Number(document.getElementById("add-amount").value);
-    const name = document.getElementById("add-name").value.trim();
-    const date = Math.min(30, Math.max(1, Number(document.getElementById("add-date").value) || 26));
-    if (!name || !(amount > 0)) return;
-    state.transactions.push({
-      date,
-      name,
-      category: document.getElementById("add-category").value,
-      amount: Math.round(amount),
+function lhBind(path) {
+  if (path === "/transactions") lhBindTransactions();
+  if (path === "/bills") lhBindBills();
+  if (path === "/goals") lhBindGoals();
+  if (path === "/planner") lhBindPlanner();
+}
+
+function lhRefreshTxnList() {
+  const rows = lhFilteredTransactions();
+  document.getElementById("txn-list").innerHTML = lhTxnListHTML();
+  document.getElementById("txn-count").textContent = String(rows.length);
+  document.getElementById("txn-sub").textContent = lhMoney(lhSubtotal(rows));
+}
+
+function lhBindTransactions() {
+  const q = document.getElementById("txn-q");
+  const cat = document.getElementById("txn-cat");
+  q.addEventListener("input", function () { lhState.txnQuery = q.value; lhRefreshTxnList(); });
+  cat.addEventListener("change", function () { lhState.txnCategory = cat.value; lhRefreshTxnList(); });
+  document.getElementById("txn-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    const amount = Number(document.getElementById("f-amount").value);
+    const label = document.getElementById("f-label").value.trim();
+    if (!label || !(amount > 0)) return;
+    lhState.transactions.push({
+      date: "2026-11-26", label: label,
+      category: document.getElementById("f-cat").value,
+      kind: "out", amount: Math.round(amount * 100) / 100
     });
-    state.filterText = "";
-    state.filterCategory = "All categories";
-    render();
-  }
+    lhRender();
+  });
 }
 
-function onInput(event) {
-  if (event.target.id === "filter-text") {
-    state.filterText = event.target.value;
-    const keepFocus = document.activeElement;
-    render();
-    const field = document.getElementById("filter-text");
-    if (field && keepFocus && keepFocus.id === "filter-text") {
-      field.focus();
-      field.setSelectionRange(field.value.length, field.value.length);
-    }
-  }
-  if (event.target.id === "filter-category") {
-    state.filterCategory = event.target.value;
-    render();
-  }
+function lhBindBills() {
+  document.querySelectorAll(".markpaid").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const bill = lhState.bills.find(function (b) { return b.id === btn.getAttribute("data-bill"); });
+      if (bill) { bill.paid = true; lhRender(); }
+    });
+  });
 }
 
-function onClick(event) {
-  const pay = event.target.getAttribute && event.target.getAttribute("data-pay");
-  if (pay !== null && pay !== undefined) {
-    state.bills[Number(pay)].status = "paid";
-    render();
-    return;
-  }
-  const goal = event.target.getAttribute && event.target.getAttribute("data-goal");
-  if (goal !== null && goal !== undefined) {
-    state.goals[Number(goal)].saved += 50;
-    render();
-  }
+function lhBindGoals() {
+  document.querySelectorAll(".add50").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const goal = lhState.goals.find(function (g) { return g.id === btn.getAttribute("data-goal"); });
+      if (goal) { goal.saved = Math.round((goal.saved + 50) * 100) / 100; lhRender(); }
+    });
+  });
 }
 
-function onChange(event) {
-  const box = event.target.getAttribute && event.target.getAttribute("data-check");
-  if (box !== null && box !== undefined) {
-    state.checklist[Number(box)].done = event.target.checked;
-    render();
-  }
+function lhBindPlanner() {
+  document.querySelectorAll("[data-check]").forEach(function (box) {
+    box.addEventListener("change", function () {
+      lhState.doneChecklist[box.getAttribute("data-check")] = box.checked;
+      const done = LH_CHECKLIST.filter(function (c) { return lhState.doneChecklist[c.id]; }).length;
+      document.getElementById("check-count").textContent = done + " of " + LH_CHECKLIST.length;
+    });
+  });
 }
 
-window.addEventListener("hashchange", render);
-document.addEventListener("submit", onSubmit);
-document.addEventListener("input", onInput);
-document.addEventListener("click", onClick);
-document.addEventListener("change", onChange);
-render();
+window.addEventListener("hashchange", lhRender);
+lhRender();

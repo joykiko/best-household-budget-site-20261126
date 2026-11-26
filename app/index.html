@@ -3,31 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LedgerHome — The Hartley Household Budget, November 2026</title>
-<meta name="description" content="LedgerHome is a working household budget book: income, spending by category, bills, savings goals and a month-end planner, all from one ledger and all offline.">
+<title>LedgerHome — The Hartley Household Budget Book</title>
 <link rel="stylesheet" href="style.css">
-<script type="module" src="main.js"></script>
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#/">
-    <span class="brand-mark" aria-hidden="true">L</span>
-    <span class="brand-text">LedgerHome<small>The Hartley household budget book</small></span>
-  </a>
-  <p class="month-chip">November 2026 · Day 26 of 30</p>
+  <div class="brand">
+    <span class="brand-mark">LH</span>
+    <div>
+      <h1>LedgerHome</h1>
+      <p>The Hartley Household Budget Book · November 2026</p>
+    </div>
+  </div>
+  <p class="household">Maya, Tom, June (9), Ellis (6) and Biscuit the dog · 14 Willow Lane</p>
 </header>
-<nav class="mainnav" aria-label="Budget sections">
-  <a href="#/" data-nav="overview">Overview</a>
-  <a href="#/budget" data-nav="budget">Budget plan</a>
-  <a href="#/transactions" data-nav="transactions">Transactions</a>
-  <a href="#/bills" data-nav="bills">Bills</a>
-  <a href="#/goals" data-nav="goals">Savings goals</a>
-  <a href="#/planner" data-nav="planner">Planner</a>
+<nav class="nav" aria-label="Budget pages">
+  <a class="navlink" href="#/overview">Overview</a>
+  <a class="navlink" href="#/budget">Budget plan</a>
+  <a class="navlink" href="#/transactions">Transactions</a>
+  <a class="navlink" href="#/bills">Bills</a>
+  <a class="navlink" href="#/goals">Goals</a>
+  <a class="navlink" href="#/planner">Planner</a>
 </nav>
-<main id="app"></main>
-<footer class="sitefoot">
-  <p><strong>LedgerHome</strong> runs entirely from its own files: no account, no sync, no network. Figures on every page are calculated from the same ledger of 34 transactions, so the overview, the plan and the goals can never disagree.</p>
-  <p>Household of four · Two incomes · Renting a three-bedroom house · One dog, Biscuit.</p>
+<main id="page"></main>
+<footer class="foot">
+  <p>One ledger, six pages: every figure on LedgerHome is computed from the same 35 transactions, so the pages cannot disagree. Works offline from its own files.</p>
 </footer>
+<script src="data.js"></script>
+<script src="store.js"></script>
+<script src="charts.js"></script>
+<script src="views.js"></script>
+<script src="main.js"></script>
 </body>
 </html>

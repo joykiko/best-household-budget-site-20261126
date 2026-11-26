@@ -1,115 +1,140 @@
-// LedgerHome store: the working state of the budget book and every total
-// the pages show. State starts as a copy of data.js so the Transactions,
-// Bills and Goals pages can change it (add a transaction, mark a bill
-// paid, top up a goal) and every page re-renders from the same numbers.
+// LedgerHome store — in-memory state plus every computed total.
+// The site is file-only and offline, so edits (a new transaction, a bill
+// marked paid, a $50 goal top-up, a ticked checklist box) live in this
+// state for the visit and every page re-derives its figures from it.
+// All money maths runs in integer cents so pages agree to the penny.
 
-import { BILLS, CATEGORIES, CHECKLIST, GOALS, INCOME_CATEGORY, TRANSACTIONS, TRANSFERS } from "./data.js";
+function lhCents(dollars) { return Math.round(dollars * 100); }
+function lhMoney(cents) {
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  const whole = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return sign + "$" + whole + "." + String(abs % 100).padStart(2, "0");
+}
+function lhPct(part, whole) { return whole === 0 ? 0 : (part / whole) * 100; }
+function lhPctLabel(part, whole) { return lhPct(part, whole).toFixed(1) + "%"; }
 
-export const state = {
-  transactions: TRANSACTIONS.map((t) => ({ ...t })),
-  bills: BILLS.map((b) => ({ ...b })),
-  goals: GOALS.map((g) => ({ ...g })),
-  checklist: CHECKLIST.map((c) => ({ ...c })),
-  filterText: "",
-  filterCategory: "All categories",
+const lhState = {
+  transactions: LH_TRANSACTIONS.slice(),
+  bills: LH_BILLS.map(function (b) { return Object.assign({}, b); }),
+  goals: LH_GOALS.map(function (g) { return Object.assign({}, g); }),
+  doneChecklist: {},
+  txnQuery: "",
+  txnCategory: "all"
 };
 
-export function formatMoney(n) {
-  const sign = n < 0 ? "-$" : "$";
-  return sign + Math.abs(Math.round(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+function lhCategory(id) {
+  return LH_CATEGORIES.find(function (c) { return c.id === id; }) || { name: "Income", colour: "#30638e" };
 }
-
-export function totalIncome() {
-  return state.transactions
-    .filter((t) => t.category === INCOME_CATEGORY)
-    .reduce((sum, t) => sum + t.amount, 0);
-}
-
-export function totalSpent() {
-  return state.transactions
-    .filter((t) => t.category !== INCOME_CATEGORY)
-    .reduce((sum, t) => sum + t.amount, 0);
-}
-
-export function spentInCategory(name) {
-  return state.transactions
-    .filter((t) => t.category === name)
-    .reduce((sum, t) => sum + t.amount, 0);
-}
-
-// One row per budget category: plan, spent, left and the share used.
-export function categoryRows() {
-  return CATEGORIES.map((c) => {
-    const spent = spentInCategory(c.name);
-    return { ...c, spent, left: c.budget - spent, pct: c.budget > 0 ? Math.round((spent / c.budget) * 100) : 0 };
+function lhSpentByCategory() {
+  const spent = {};
+  LH_CATEGORIES.forEach(function (c) { spent[c.id] = 0; });
+  lhState.transactions.forEach(function (t) {
+    if (t.kind === "out" && spent[t.category] !== undefined) spent[t.category] += lhCents(t.amount);
   });
+  return spent;
 }
 
-export function totalBudget() {
-  return CATEGORIES.reduce((sum, c) => sum + c.budget, 0);
-}
-
-export function moneyLeft() {
-  return totalIncome() - totalSpent();
-}
-
-export function totalTransferred() {
-  return TRANSFERS.reduce((sum, t) => sum + t.amount, 0);
-}
-
-export function unallocatedBuffer() {
-  return moneyLeft() - totalTransferred();
-}
-
-export function savingsRate() {
-  const income = totalIncome();
-  return income > 0 ? Math.round((moneyLeft() / income) * 1000) / 10 : 0;
-}
-
-// The 50/30/20 split of take-home income: needs, wants, and what was kept.
-export function needsWantsSavings() {
-  const rows = categoryRows();
-  const byKind = (kind) => rows.filter((r) => r.kind === kind).reduce((sum, r) => sum + r.spent, 0);
-  const income = totalIncome();
-  const pct = (n) => (income > 0 ? Math.round((n / income) * 1000) / 10 : 0);
+// The month's headline figures, in cents. "spent" is everyday spending
+// (out, savings transfer excluded); the savings transfer is shown apart
+// so income = spent + saved + left always holds on the overview.
+function lhTotals() {
+  let income = 0, outAll = 0, saved = 0;
+  lhState.transactions.forEach(function (t) {
+    if (t.kind === "in") income += lhCents(t.amount);
+    else { outAll += lhCents(t.amount); if (t.category === "savings") saved += lhCents(t.amount); }
+  });
+  const spent = outAll - saved;
   return {
-    needs: byKind("need"),
-    wants: byKind("want"),
-    kept: moneyLeft(),
-    needsPct: pct(byKind("need")),
-    wantsPct: pct(byKind("want")),
-    keptPct: pct(moneyLeft()),
+    income: income, spent: spent, saved: saved, outAll: outAll,
+    left: income - outAll,
+    savingsRate: lhPct(income - spent, income)
   };
 }
 
-export function billsTotal(status) {
-  return state.bills.filter((b) => b.status === status).reduce((sum, b) => sum + b.amount, 0);
+function lhBudgetRows() {
+  const spent = lhSpentByCategory();
+  return LH_CATEGORIES.map(function (c) {
+    const budget = lhCents(c.budget), used = spent[c.id];
+    return { category: c, budget: budget, spent: used, left: budget - used, pct: lhPct(used, budget) };
+  });
+}
+function lhBudgetTotal() {
+  return LH_CATEGORIES.reduce(function (sum, c) { return sum + lhCents(c.budget); }, 0);
 }
 
-// Whole months until a goal is full at its standing monthly transfer,
-// counted from December 2026.
-export function goalEta(goal) {
-  const remaining = goal.target - goal.saved;
+// 50/30/20 read off the budget plan itself: kinds group the envelopes,
+// percentages are shares of the month's income (the budgets sum to it).
+function lhRuleCheck() {
+  const groups = { need: 0, want: 0, save: 0 };
+  LH_CATEGORIES.forEach(function (c) { groups[c.kind] += lhCents(c.budget); });
+  const income = lhTotals().income;
+  return [
+    { label: "Needs", target: 50, cents: groups.need, pct: lhPct(groups.need, income) },
+    { label: "Wants", target: 30, cents: groups.want, pct: lhPct(groups.want, income) },
+    { label: "Savings", target: 20, cents: groups.save, pct: lhPct(groups.save, income) }
+  ];
+}
+
+function lhBillTotals() {
+  let paid = 0, upcoming = 0;
+  lhState.bills.forEach(function (b) { if (b.paid) paid += lhCents(b.amount); else upcoming += lhCents(b.amount); });
+  return { paid: paid, upcoming: upcoming, total: paid + upcoming };
+}
+
+// Payday split of what is left, in cents, by each goal's share; the
+// rounding remainder lands on the first goal so the parts sum exactly.
+function lhPaydaySplit() {
+  const left = Math.max(0, lhTotals().left);
+  let assigned = 0;
+  return lhState.goals.map(function (g, i) {
+    let cents;
+    if (i === lhState.goals.length - 1) cents = left - assigned;
+    else { cents = Math.round(left * g.share / 100); assigned += cents; }
+    return { goal: g, cents: cents };
+  });
+}
+
+function lhGoalFinish(goal) {
+  const remaining = lhCents(goal.target) - lhCents(goal.saved);
   if (remaining <= 0) return "Funded";
-  const months = Math.ceil(remaining / goal.monthly);
-  const start = new Date(2026, 11, 1); // December 2026
-  start.setMonth(start.getMonth() + months - 1);
-  const label = start.toLocaleDateString("en-US", { month: "short", year: "numeric" });
-  return months + (months === 1 ? " month · " : " months · ") + label;
+  const months = Math.ceil(remaining / lhCents(goal.pace));
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const idx = 10 + months; // November 2026 is month index 10
+  return names[idx % 12] + " " + (2026 + Math.floor(idx / 12)) + " at " + lhMoney(lhCents(goal.pace)) + "/mo";
 }
 
-export function goalPct(goal) {
-  return Math.min(100, Math.round((goal.saved / goal.target) * 100));
+// Six-month series with November taken from the live ledger.
+function lhMonthSeries() {
+  const t = lhTotals();
+  return LH_HISTORY.map(function (h, i) {
+    if (i === LH_HISTORY.length - 1) return { month: h.month, income: t.income / 100, spent: t.spent / 100 };
+    return h;
+  });
 }
 
-export function recentTransactions(count) {
-  return [...state.transactions].sort((a, b) => b.date - a.date).slice(0, count);
+// Spending pace per started week of November (1–7, 8–14, 15–21, 22–30),
+// everyday spending only — the savings transfer is not weekly spending.
+// The four weeks sum to lhTotals().spent by construction: every everyday
+// transaction has a November date and lands in exactly one bucket.
+function lhWeeklyPace() {
+  const weeks = [0, 0, 0, 0];
+  lhState.transactions.forEach(function (t) {
+    if (t.kind !== "out" || t.category === "savings") return;
+    const day = Number(t.date.slice(8, 10));
+    weeks[Math.min(3, Math.floor((day - 1) / 7))] += lhCents(t.amount);
+  });
+  return weeks;
 }
 
-export function filteredTransactions() {
-  const text = state.filterText.trim().toLowerCase();
-  return [...state.transactions]
-    .sort((a, b) => b.date - a.date)
-    .filter((t) => state.filterCategory === "All categories" || t.category === state.filterCategory)
-    .filter((t) => text === "" || t.name.toLowerCase().includes(text) || t.category.toLowerCase().includes(text));
+function lhFilteredTransactions() {
+  const q = lhState.txnQuery.trim().toLowerCase();
+  return lhState.transactions.filter(function (t) {
+    if (lhState.txnCategory !== "all" && t.category !== lhState.txnCategory) return false;
+    if (q && t.label.toLowerCase().indexOf(q) === -1) return false;
+    return true;
+  });
+}
+function lhSubtotal(rows) {
+  return rows.reduce(function (sum, t) { return sum + (t.kind === "in" ? lhCents(t.amount) : -lhCents(t.amount)); }, 0);
 }

@@ -1,66 +1,58 @@
 // LedgerHome local preview server (Node 22, standard library only).
-// `node serve.ts` serves app/ at http://localhost:8080 so the site can be
-// opened in a desktop or phone-sized browser while it is being built;
-// `--port <n>` picks another port. It refuses paths outside app/ and
-// sends the content types a browser needs; it is a development
-// convenience, not part of the entry the grader runs.
-import { createReadStream, statSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// Serves app/ at http://localhost:8080 so the site can be opened and
+// screenshotted exactly as a visitor would see it; --port picks another
+// port. Paths that escape app/ are refused. Development use only.
+import { createReadStream, statSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = resolve(fileURLToPath(new URL('./app', import.meta.url)));
-const args = process.argv.slice(2);
-const portIndex = args.indexOf('--port');
-const requested = portIndex === -1 ? 8080 : Number(args[portIndex + 1]);
-const port = Number.isInteger(requested) && requested > 0 && requested < 65536 ? requested : 8080;
+const appRoot = resolve(fileURLToPath(new URL("./app", import.meta.url)));
+const argv = process.argv.slice(2);
+const portAt = argv.indexOf("--port");
+const wanted = portAt === -1 ? 8080 : Number(argv[portAt + 1]);
+const listenPort = Number.isInteger(wanted) && wanted > 0 && wanted < 65536 ? wanted : 8080;
 
-const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.webmanifest': 'application/manifest+json',
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname: string;
+createServer((req, res) => {
+  let pathPart: string;
   try {
-    pathname = decodeURIComponent(url.pathname);
+    pathPart = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
   } catch {
-    response.writeHead(400).end('bad request');
+    res.writeHead(400).end("bad request");
     return;
   }
-  if (pathname.endsWith('/')) pathname += 'index.html';
-  const file = resolve(join(root, normalize(pathname)));
-  if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
+  if (pathPart.endsWith("/")) pathPart += "index.html";
+  const filePath = resolve(join(appRoot, normalize(pathPart)));
+  if (filePath !== appRoot && !filePath.startsWith(appRoot + sep)) {
+    res.writeHead(403).end("forbidden");
     return;
   }
-  let size: number;
+  let length: number;
   try {
-    const stats = statSync(file);
-    if (!stats.isFile()) throw new Error('not a file');
-    size = stats.size;
+    const info = statSync(filePath);
+    if (!info.isFile()) throw new Error("directory");
+    length = info.size;
   } catch {
-    response.writeHead(404).end('not found');
+    res.writeHead(404).end("not found");
     return;
   }
-  response.writeHead(200, {
-    'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
-    'content-length': size,
-    'cache-control': 'no-store',
+  res.writeHead(200, {
+    "content-type": TYPES[extname(filePath).toLowerCase()] ?? "application/octet-stream",
+    "content-length": length,
+    "cache-control": "no-store",
   });
-  createReadStream(file).pipe(response);
-}).listen(port, '127.0.0.1', () => {
-  console.log(`LedgerHome app/ is on http://localhost:${port}`);
+  createReadStream(filePath).pipe(res);
+}).listen(listenPort, "127.0.0.1", () => {
+  console.log("LedgerHome app/ serving at http://localhost:" + listenPort);
 });
